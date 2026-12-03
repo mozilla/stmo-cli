@@ -8,7 +8,7 @@ description: >
   preparing a stmo-cli release.
 allowed-tools:
   - Bash(cargo test:*)
-  - Bash(scripts/sync-firefox-skill.sh:*)
+  - Bash(cargo xtask sync-firefox-skill:*)
   - Bash(git log:*)
   - Bash(git diff:*)
   - Read
@@ -63,7 +63,7 @@ shipped).
 
 5. **Deliver to firefox**: run
    ```bash
-   scripts/sync-firefox-skill.sh <path-to-local-firefox-checkout> [bug-number]
+   cargo xtask sync-firefox-skill <path-to-local-firefox-checkout> [bug-number]
    ```
    This copies the canonical `SKILL.md` to both `.claude/skills/stmo/SKILL.md`
    and `.agents/skills/stmo/SKILL.md` in the firefox checkout (firefox's

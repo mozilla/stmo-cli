@@ -1,7 +1,9 @@
 use anyhow::Result;
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use xtask::{changelog, release};
+use std::path::PathBuf;
+use xtask::skill_sync::{self, Outcome, SkillSync};
+use xtask::{changelog, release, stmo_cli};
 
 #[derive(Parser)]
 struct Cli {
@@ -17,6 +19,11 @@ enum Command {
     PrepareRelease { version: String },
     /// Push the release branch and open a draft PR against mozilla/stmo-cli main
     CutRelease { version: String },
+    /// Copy the canonical stmo skill into a Firefox checkout and commit it
+    SyncFirefoxSkill {
+        firefox_checkout: PathBuf,
+        bug_number: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -35,6 +42,39 @@ fn main() -> Result<()> {
         Command::CutRelease { version } => {
             release::cut_release(&repo_root, &version)?;
         }
+        Command::SyncFirefoxSkill {
+            firefox_checkout,
+            bug_number,
+        } => {
+            let outcome = skill_sync::sync(&SkillSync {
+                repo_root: &repo_root,
+                firefox_checkout: &firefox_checkout,
+                bug_number: bug_number.as_deref(),
+                upstream_url: stmo_cli::UPSTREAM_REPO_URL,
+            })?;
+            print_skill_outcome(&firefox_checkout, outcome);
+        }
     }
     Ok(())
+}
+
+fn print_skill_outcome(checkout: &std::path::Path, outcome: Outcome) {
+    let Outcome::Committed(commit) = outcome else {
+        println!("SKILL.md is already up to date in {}", checkout.display());
+        return;
+    };
+    if commit.permalink.is_none() {
+        eprintln!(
+            "warning: {} is not on mozilla/stmo-cli main yet, so the test plan has no source permalink. Merge to main first, then re-run to get one.",
+            commit.sha
+        );
+    }
+    println!(
+        "\nCommitted {} in {}:\n  {}\n\nNext step (not run automatically):\n  moz-phab submit --no-wip --single {} --test-plan \"{}\"\n\nThen set the \"testing-exception-unchanged\" Testing Policy project tag on the\nrevision via the Phabricator web UI (docs-only change, no behavior change).",
+        commit.sha,
+        checkout.display(),
+        commit.subject,
+        commit.sha,
+        commit.test_plan
+    );
 }

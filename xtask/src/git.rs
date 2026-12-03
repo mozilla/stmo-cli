@@ -29,6 +29,15 @@ pub fn run(repo_root: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+#[must_use]
+pub fn succeeds(repo_root: &Path, args: &[&str]) -> bool {
+    clean_git_cmd()
+        .args(args)
+        .current_dir(repo_root)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 pub fn output(repo_root: &Path, args: &[&str]) -> Result<String> {
     let out = clean_git_cmd()
         .args(args)

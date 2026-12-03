@@ -14,7 +14,6 @@ allowed-tools:
   - Bash(git push:*)
   - Bash(cargo publish:*)
   - Bash(cargo binstall:*)
-  - Bash(scripts/sync-firefox-skill.sh:*)
   - Read
   - Grep
   - Glob
@@ -75,7 +74,7 @@ tagging (step 3) is a manual, human-only step for the same reason.
 5. Publish to crates.io yourself: `cargo publish -p stmo-cli`.
 6. Verify: `cargo binstall --dry-run stmo-cli`.
 7. **Only if this release changed a user-facing command, flag, or workflow:**
-   sync the firefox skill — run `scripts/sync-firefox-skill.sh
+   sync the firefox skill — run `cargo xtask sync-firefox-skill
    <firefox-checkout> [bug-number]` (or invoke the `update-stmo-skill` skill)
    to update both `mozilla-firefox/firefox/.claude/skills/stmo/SKILL.md` and
    `mozilla-firefox/firefox/.agents/skills/stmo/SKILL.md` (firefox mirrors
