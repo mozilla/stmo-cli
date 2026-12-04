@@ -1,13 +1,14 @@
 mod common;
 
 use common::{commit_file, git, init_repo};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::Duration;
 use tempfile::TempDir;
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -23,6 +24,15 @@ const VERSIONS_JSON: &str = r#"{"versions":[
   {"num":"0.12.0","checksum":"fa6b363ab846d1f637eb158fe90386378d1e5aa7c509e034c4e108963155bb86","crate_size":110603},
   {"num":"0.16.0","checksum":"883c05de09f79f50f2da4ebe984e45ba6c62c958fa2e14e2c29658cc36515553","crate_size":121157}
 ]}"#;
+
+const TOOLCHAIN_JOBS: [&str; 6] = [
+    "toolchain-linux64-stmo-cli",
+    "toolchain-linux64-aarch64-stmo-cli",
+    "toolchain-macosx64-stmo-cli",
+    "toolchain-macosx64-aarch64-stmo-cli",
+    "toolchain-win64-stmo-cli",
+    "toolchain-win64-aarch64-stmo-cli",
+];
 
 const OLD_TOOLCHAINS: &str = "\
 socorro-cli:
@@ -94,17 +104,80 @@ fn write_mach(mach: &Path, args_log: &Path, head_log: &Path, exit_code: i32, out
         args_log.display(),
         head_log.display(),
     );
-    fs::write(mach, script).unwrap();
-    fs::set_permissions(mach, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(mach, &script);
+}
+
+fn write_treeherder(cli: &Path, calls: &Path, marker: &Path, first: &Path, later: &Path) {
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\nif [ -e '{}' ]; then cat '{}'; else touch '{}'; cat '{}'; fi\n",
+        calls.display(),
+        marker.display(),
+        later.display(),
+        marker.display(),
+        first.display(),
+    );
+    write_executable(cli, &script);
+}
+
+fn write_moz_phab(moz_phab: &Path, args_log: &Path, exit_code: i32) {
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" > '{}'\nexit {exit_code}\n",
+        args_log.display()
+    );
+    write_executable(moz_phab, &script);
+}
+
+fn write_executable(path: &Path, script: &str) {
+    fs::write(path, script).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn job(name: &str, state: &str, result: &str) -> Value {
+    json!({"job": {"job_type_name": name, "state": state, "result": result}})
+}
+
+fn report(entries: &[Value]) -> String {
+    json!({"matched_jobs": entries.len(), "jobs": entries}).to_string()
+}
+
+fn green_entries() -> Vec<Value> {
+    TOOLCHAIN_JOBS
+        .iter()
+        .map(|name| job(name, "completed", "success"))
+        .chain([job("fetch-stmo-cli", "completed", "success")])
+        .collect()
+}
+
+fn green_report() -> String {
+    report(&green_entries())
+}
+
+fn red_report() -> String {
+    let mut entries = green_entries();
+    entries[0] = job(TOOLCHAIN_JOBS[0], "completed", "testfailed");
+    report(&entries)
+}
+
+fn read_lines(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 struct Fixture {
-    _root: TempDir,
+    root: TempDir,
     stmo_cli: PathBuf,
     firefox: PathBuf,
     mach: PathBuf,
     mach_args: PathBuf,
     mach_head: PathBuf,
+    treeherder: PathBuf,
+    treeherder_calls: PathBuf,
+    moz_phab: PathBuf,
+    moz_phab_args: PathBuf,
+    watch_timeout: Duration,
 }
 
 impl Fixture {
@@ -135,14 +208,22 @@ impl Fixture {
             &format!("View push in Treeherder:\n {MACH_TRY_URL}"),
         );
 
-        Self {
-            _root: root,
+        let fixture = Self {
+            treeherder: root.path().join("treeherder-cli"),
+            treeherder_calls: root.path().join("treeherder-calls"),
+            moz_phab: root.path().join("moz-phab"),
+            moz_phab_args: root.path().join("moz-phab-args"),
+            root,
             stmo_cli,
             firefox,
             mach,
             mach_args,
             mach_head,
-        }
+            watch_timeout: Duration::from_secs(30),
+        };
+        fixture.install_treeherder(&green_report(), &green_report());
+        fixture.install_moz_phab(0);
+        fixture
     }
 
     fn toolchains(&self) -> PathBuf {
@@ -157,6 +238,27 @@ impl Fixture {
             exit_code,
             output,
         );
+    }
+
+    fn install_treeherder(&self, first: &str, later: &str) {
+        let first_path = self.root.path().join("treeherder-first");
+        let later_path = self.root.path().join("treeherder-later");
+        let marker = self.root.path().join("treeherder-polled");
+        fs::write(&first_path, first).unwrap();
+        fs::write(&later_path, later).unwrap();
+        let _ = fs::remove_file(&marker);
+        let _ = fs::remove_file(&self.treeherder_calls);
+        write_treeherder(
+            &self.treeherder,
+            &self.treeherder_calls,
+            &marker,
+            &first_path,
+            &later_path,
+        );
+    }
+
+    fn install_moz_phab(&self, exit_code: i32) {
+        write_moz_phab(&self.moz_phab, &self.moz_phab_args, exit_code);
     }
 
     async fn sync(&self, server: &MockServer, api_key: Option<&str>) -> anyhow::Result<Outcome> {
@@ -178,6 +280,10 @@ impl Fixture {
             repo_root: &self.stmo_cli,
             firefox_checkout: &self.firefox,
             mach: &self.mach,
+            treeherder_cli: &self.treeherder,
+            moz_phab: &self.moz_phab,
+            poll_interval: Duration::ZERO,
+            watch_timeout: self.watch_timeout,
             versions_url,
             bugzilla_url,
             api_key,
@@ -227,7 +333,7 @@ fn truncated_versions_server() -> String {
 }
 
 #[tokio::test]
-async fn files_bug_rewrites_block_and_commits_only_toolchains_file() {
+async fn files_bug_rewrites_block_submits_when_green_and_commits_only_toolchains_file() {
     let fixture = Fixture::new();
     let server = MockServer::start().await;
     mount_versions(&server, VERSIONS_JSON).await;
@@ -236,8 +342,8 @@ async fn files_bug_rewrites_block_and_commits_only_toolchains_file() {
         .mount(&server)
         .await;
 
-    let Outcome::Committed(commit) = fixture.sync(&server, Some(API_KEY)).await.unwrap() else {
-        panic!("expected a new commit");
+    let Outcome::Submitted(commit) = fixture.sync(&server, Some(API_KEY)).await.unwrap() else {
+        panic!("expected a submitted commit");
     };
 
     assert_eq!(commit.bug_id, BUG_ID);
@@ -254,6 +360,19 @@ async fn files_bug_rewrites_block_and_commits_only_toolchains_file() {
     assert_eq!(
         fs::read_to_string(&fixture.mach_head).unwrap().trim(),
         git(&fixture.firefox, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        read_lines(&fixture.treeherder_calls),
+        [format!(
+            "{MACH_TRY_URL} --filter stmo-cli --match-filter all --json"
+        )]
+    );
+    assert_eq!(
+        read_lines(&fixture.moz_phab_args),
+        [format!(
+            "submit --no-wip --yes --single {} --test-plan {}",
+            commit.sha, commit.test_plan
+        )]
     );
     assert_eq!(
         fs::read_to_string(fixture.toolchains()).unwrap(),
@@ -435,6 +554,7 @@ async fn fails_after_commit_when_try_push_prints_no_treeherder_url() {
 
     assert!(error.to_string().contains("try push"));
     assert_eq!(git(&fixture.firefox, &["rev-list", "--count", "HEAD"]), "2");
+    assert!(!fixture.moz_phab_args.exists());
 }
 
 #[tokio::test]
@@ -455,5 +575,90 @@ async fn fails_after_commit_when_try_push_exits_non_zero() {
         .expect("failed try push must fail");
 
     assert!(error.to_string().contains("try push"));
+    assert_eq!(git(&fixture.firefox, &["rev-list", "--count", "HEAD"]), "2");
+    assert!(!fixture.moz_phab_args.exists());
+}
+
+#[tokio::test]
+async fn waits_through_pending_jobs_before_submitting() {
+    let fixture = Fixture::new();
+    fixture.install_treeherder("filter matched no jobs on this push", &green_report());
+    let server = MockServer::start().await;
+    mount_versions(&server, VERSIONS_JSON).await;
+    bug_creation_mock(bug_created_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let outcome = fixture.sync(&server, Some(API_KEY)).await.unwrap();
+
+    assert!(matches!(outcome, Outcome::Submitted(_)));
+    assert_eq!(read_lines(&fixture.treeherder_calls).len(), 2);
+    assert_eq!(read_lines(&fixture.moz_phab_args).len(), 1);
+}
+
+#[tokio::test]
+async fn does_not_submit_when_a_toolchain_job_fails() {
+    let fixture = Fixture::new();
+    fixture.install_treeherder(&red_report(), &red_report());
+    let server = MockServer::start().await;
+    mount_versions(&server, VERSIONS_JSON).await;
+    bug_creation_mock(bug_created_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = fixture
+        .sync(&server, Some(API_KEY))
+        .await
+        .err()
+        .expect("failed toolchain job must fail");
+
+    assert!(format!("{error:#}").contains(TOOLCHAIN_JOBS[0]));
+    assert!(!fixture.moz_phab_args.exists());
+    assert_eq!(git(&fixture.firefox, &["rev-list", "--count", "HEAD"]), "2");
+}
+
+#[tokio::test]
+async fn does_not_submit_when_try_push_never_goes_green() {
+    let mut fixture = Fixture::new();
+    fixture.watch_timeout = Duration::ZERO;
+    fixture.install_treeherder(&report(&[]), &report(&[]));
+    let server = MockServer::start().await;
+    mount_versions(&server, VERSIONS_JSON).await;
+    bug_creation_mock(bug_created_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = fixture
+        .sync(&server, Some(API_KEY))
+        .await
+        .err()
+        .expect("a try push that never goes green must fail");
+
+    assert!(format!("{error:#}").contains("did not go green"));
+    assert!(!fixture.moz_phab_args.exists());
+    assert_eq!(git(&fixture.firefox, &["rev-list", "--count", "HEAD"]), "2");
+}
+
+#[tokio::test]
+async fn reports_moz_phab_failure_after_green_try_push() {
+    let fixture = Fixture::new();
+    fixture.install_moz_phab(1);
+    let server = MockServer::start().await;
+    mount_versions(&server, VERSIONS_JSON).await;
+    bug_creation_mock(bug_created_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = fixture
+        .sync(&server, Some(API_KEY))
+        .await
+        .err()
+        .expect("moz-phab failure must fail");
+
+    assert!(format!("{error:#}").contains("not submitted"));
     assert_eq!(git(&fixture.firefox, &["rev-list", "--count", "HEAD"]), "2");
 }

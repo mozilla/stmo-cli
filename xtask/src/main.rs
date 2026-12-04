@@ -69,6 +69,10 @@ async fn main() -> Result<()> {
                 repo_root: &repo_root,
                 firefox_checkout: &firefox_checkout,
                 mach: &mach,
+                treeherder_cli: Path::new("treeherder-cli"),
+                moz_phab: Path::new("moz-phab"),
+                poll_interval: toolchain_sync::POLL_INTERVAL,
+                watch_timeout: toolchain_sync::WATCH_TIMEOUT,
                 versions_url: &versions_url,
                 bugzilla_url: &bugzilla_url,
                 api_key: api_key.as_deref(),
@@ -114,14 +118,13 @@ fn print_toolchain_outcome(checkout: &Path, outcome: toolchain_sync::Outcome) {
             "{TOOLCHAINS_REL} already pins stmo-cli {version} in {}",
             checkout.display()
         ),
-        toolchain_sync::Outcome::Committed(commit) => println!(
-            "\nFiled Bug {bug}: https://bugzilla.mozilla.org/show_bug.cgi?id={bug}\nCommitted {sha} in {dir}:\n  {subject}\nTry push: {try_url}\n\nNext step (not run automatically):\n  moz-phab submit --no-wip --single {sha} --test-plan \"{plan}\"",
+        toolchain_sync::Outcome::Submitted(commit) => println!(
+            "\nFiled Bug {bug}: https://bugzilla.mozilla.org/show_bug.cgi?id={bug}\nCommitted {sha} in {dir}:\n  {subject}\nTry push went green: {try_url}\nSubmitted to Phabricator. Set reviewers and the Testing Policy tag in the web UI.",
             bug = commit.bug_id,
             sha = commit.sha,
             dir = checkout.display(),
             subject = commit.subject,
             try_url = commit.try_url,
-            plan = commit.test_plan,
         ),
     }
 }

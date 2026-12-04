@@ -56,6 +56,26 @@ pub fn push_to_try(checkout: &Path, mach: &Path, query: &str) -> Result<String> 
     treeherder_url(&log).context("mach try printed no Treeherder URL")
 }
 
+pub fn submit_revision(checkout: &Path, moz_phab: &Path, sha: &str, test_plan: &str) -> Result<()> {
+    let status = Command::new(moz_phab)
+        .current_dir(checkout)
+        .args([
+            "submit",
+            "--no-wip",
+            "--yes",
+            "--single",
+            sha,
+            "--test-plan",
+            test_plan,
+        ])
+        .status()
+        .with_context(|| format!("failed to run {}", moz_phab.display()))?;
+    if !status.success() {
+        bail!("moz-phab submit exited with {status}");
+    }
+    Ok(())
+}
+
 fn treeherder_url(log: &str) -> Option<String> {
     log.split_whitespace()
         .find(|word| word.starts_with(TREEHERDER_JOBS_PREFIX))

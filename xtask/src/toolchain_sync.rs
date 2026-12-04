@@ -1,11 +1,12 @@
 #![allow(clippy::missing_errors_doc)]
 
-use crate::{firefox, stmo_cli};
+use crate::{firefox, stmo_cli, treeherder};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 pub const CRATES_VERSIONS_URL: &str = "https://crates.io/api/v1/crates/stmo-cli/versions";
 pub const BUGZILLA_REST_URL: &str = "https://bugzilla.mozilla.org/rest";
@@ -16,11 +17,17 @@ const FIELDS: [&str; 4] = ["description", "url", "sha256", "size"];
 const BUGZILLA_PRODUCT: &str = "Firefox Build System";
 const BUGZILLA_COMPONENT: &str = "Toolchains";
 pub const TRY_QUERY: &str = "stmo-cli";
+pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
+pub const WATCH_TIMEOUT: Duration = Duration::from_hours(3);
 
 pub struct ToolchainSync<'a> {
     pub repo_root: &'a Path,
     pub firefox_checkout: &'a Path,
     pub mach: &'a Path,
+    pub treeherder_cli: &'a Path,
+    pub moz_phab: &'a Path,
+    pub poll_interval: Duration,
+    pub watch_timeout: Duration,
     pub versions_url: &'a str,
     pub bugzilla_url: &'a str,
     pub api_key: Option<&'a str>,
@@ -28,7 +35,7 @@ pub struct ToolchainSync<'a> {
 
 pub enum Outcome {
     AlreadyPinned(String),
-    Committed(Commit),
+    Submitted(Commit),
 }
 
 pub struct Commit {
@@ -87,17 +94,46 @@ pub async fn sync(config: &ToolchainSync<'_>) -> Result<Outcome> {
 
     let subject = format!("Bug {bug_id} - Update stmo-cli toolchain to {version}.");
     let sha = firefox::commit_paths(config.firefox_checkout, &[TOOLCHAINS_REL], &subject)?;
+    try_and_submit(config, &version, bug_id, sha, subject).map(Outcome::Submitted)
+}
+
+fn try_and_submit(
+    config: &ToolchainSync<'_>,
+    version: &str,
+    bug_id: u64,
+    sha: String,
+    subject: String,
+) -> Result<Commit> {
     let try_url = firefox::push_to_try(config.firefox_checkout, config.mach, TRY_QUERY)
         .with_context(|| {
             format!("try push of {sha} failed; Bug {bug_id} is filed and {sha} is committed")
         })?;
-    Ok(Outcome::Committed(Commit {
+    treeherder::wait_until_green(
+        config.treeherder_cli,
+        &try_url,
+        config.poll_interval,
+        config.watch_timeout,
+    )
+    .with_context(|| {
+        format!(
+            "try push {try_url} did not go green; Bug {bug_id} is filed and {sha} is committed but not submitted"
+        )
+    })?;
+    let plan = test_plan(version, &try_url);
+    firefox::submit_revision(config.firefox_checkout, config.moz_phab, &sha, &plan).with_context(
+        || {
+            format!(
+                "moz-phab submit of {sha} failed; Bug {bug_id} is filed and {sha} is committed but not submitted"
+            )
+        },
+    )?;
+    Ok(Commit {
         bug_id,
         sha,
         subject,
-        test_plan: test_plan(&version, &try_url),
         try_url,
-    }))
+        test_plan: plan,
+    })
 }
 
 async fn fetch_release(
