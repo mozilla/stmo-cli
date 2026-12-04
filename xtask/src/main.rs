@@ -1,8 +1,9 @@
 use anyhow::Result;
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use xtask::skill_sync::{self, Outcome, SkillSync};
+use xtask::toolchain_sync::{self, TOOLCHAINS_REL, ToolchainSync};
 use xtask::{changelog, release, stmo_cli};
 
 #[derive(Parser)]
@@ -24,9 +25,12 @@ enum Command {
         firefox_checkout: PathBuf,
         bug_number: Option<String>,
     },
+    /// Pin the published stmo-cli release in a Firefox checkout, filing its Bugzilla bug
+    SyncFirefoxToolchain { firefox_checkout: PathBuf },
 }
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let cli = Cli::parse();
     let repo_root = std::env::current_dir()?;
     match cli.command {
@@ -54,11 +58,34 @@ fn main() -> Result<()> {
             })?;
             print_skill_outcome(&firefox_checkout, outcome);
         }
+        Command::SyncFirefoxToolchain { firefox_checkout } => {
+            let versions_url =
+                env_override("STMO_CLI_VERSIONS_URL", toolchain_sync::CRATES_VERSIONS_URL);
+            let bugzilla_url =
+                env_override("STMO_BUGZILLA_API_URL", toolchain_sync::BUGZILLA_REST_URL);
+            let api_key = std::env::var("BUGZILLA_API_KEY").ok();
+            let outcome = toolchain_sync::sync(&ToolchainSync {
+                repo_root: &repo_root,
+                firefox_checkout: &firefox_checkout,
+                versions_url: &versions_url,
+                bugzilla_url: &bugzilla_url,
+                api_key: api_key.as_deref(),
+            })
+            .await?;
+            print_toolchain_outcome(&firefox_checkout, outcome);
+        }
     }
     Ok(())
 }
 
-fn print_skill_outcome(checkout: &std::path::Path, outcome: Outcome) {
+fn env_override(name: &str, default: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| default.to_owned())
+}
+
+fn print_skill_outcome(checkout: &Path, outcome: Outcome) {
     let Outcome::Committed(commit) = outcome else {
         println!("SKILL.md is already up to date in {}", checkout.display());
         return;
@@ -77,4 +104,21 @@ fn print_skill_outcome(checkout: &std::path::Path, outcome: Outcome) {
         commit.sha,
         commit.test_plan
     );
+}
+
+fn print_toolchain_outcome(checkout: &Path, outcome: toolchain_sync::Outcome) {
+    match outcome {
+        toolchain_sync::Outcome::AlreadyPinned(version) => println!(
+            "{TOOLCHAINS_REL} already pins stmo-cli {version} in {}",
+            checkout.display()
+        ),
+        toolchain_sync::Outcome::Committed(commit) => println!(
+            "\nFiled Bug {bug}: https://bugzilla.mozilla.org/show_bug.cgi?id={bug}\nCommitted {sha} in {dir}:\n  {subject}\n\nNext step (not run automatically):\n  moz-phab submit --no-wip --single {sha} --test-plan \"{plan}\"",
+            bug = commit.bug_id,
+            sha = commit.sha,
+            dir = checkout.display(),
+            subject = commit.subject,
+            plan = commit.test_plan,
+        ),
+    }
 }
