@@ -1,8 +1,11 @@
 #![allow(clippy::missing_errors_doc)]
 
 use crate::git;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::path::Path;
+use std::process::Command;
+
+const TREEHERDER_JOBS_PREFIX: &str = "https://treeherder.mozilla.org/jobs?";
 
 pub fn ensure_checkout(checkout: &Path) -> Result<()> {
     if !checkout.join(".git").exists() {
@@ -34,4 +37,27 @@ pub fn commit_paths(checkout: &Path, rels: &[&str], subject: &str) -> Result<Str
     git::run(checkout, &commit_args)?;
 
     git::output(checkout, &["rev-parse", "--short", "HEAD"])
+}
+
+pub fn push_to_try(checkout: &Path, mach: &Path, query: &str) -> Result<String> {
+    let output = Command::new(mach)
+        .current_dir(checkout)
+        .args(["--no-interactive", "try", "fuzzy", "-e", "-q", query])
+        .output()
+        .with_context(|| format!("failed to run {}", mach.display()))?;
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if !output.status.success() {
+        bail!("mach try exited with {}:\n{log}", output.status);
+    }
+    treeherder_url(&log).context("mach try printed no Treeherder URL")
+}
+
+fn treeherder_url(log: &str) -> Option<String> {
+    log.split_whitespace()
+        .find(|word| word.starts_with(TREEHERDER_JOBS_PREFIX))
+        .map(str::to_owned)
 }

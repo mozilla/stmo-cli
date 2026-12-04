@@ -64,9 +64,11 @@ async fn main() -> Result<()> {
             let bugzilla_url =
                 env_override("STMO_BUGZILLA_API_URL", toolchain_sync::BUGZILLA_REST_URL);
             let api_key = std::env::var("BUGZILLA_API_KEY").ok();
+            let mach = firefox_checkout.join("mach");
             let outcome = toolchain_sync::sync(&ToolchainSync {
                 repo_root: &repo_root,
                 firefox_checkout: &firefox_checkout,
+                mach: &mach,
                 versions_url: &versions_url,
                 bugzilla_url: &bugzilla_url,
                 api_key: api_key.as_deref(),
@@ -113,11 +115,12 @@ fn print_toolchain_outcome(checkout: &Path, outcome: toolchain_sync::Outcome) {
             checkout.display()
         ),
         toolchain_sync::Outcome::Committed(commit) => println!(
-            "\nFiled Bug {bug}: https://bugzilla.mozilla.org/show_bug.cgi?id={bug}\nCommitted {sha} in {dir}:\n  {subject}\n\nNext step (not run automatically):\n  moz-phab submit --no-wip --single {sha} --test-plan \"{plan}\"",
+            "\nFiled Bug {bug}: https://bugzilla.mozilla.org/show_bug.cgi?id={bug}\nCommitted {sha} in {dir}:\n  {subject}\nTry push: {try_url}\n\nNext step (not run automatically):\n  moz-phab submit --no-wip --single {sha} --test-plan \"{plan}\"",
             bug = commit.bug_id,
             sha = commit.sha,
             dir = checkout.display(),
             subject = commit.subject,
+            try_url = commit.try_url,
             plan = commit.test_plan,
         ),
     }
