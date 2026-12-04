@@ -72,8 +72,20 @@ tagging (step 3) is a manual, human-only step for the same reason.
    `gh release edit --notes`), and builds and attaches all 6 target binaries.
    It does **not** publish to crates.io — see the note below.
 5. Publish to crates.io yourself: `cargo publish -p stmo-cli`.
-6. Verify: `cargo binstall --dry-run stmo-cli`.
-7. **Only if this release changed a user-facing command, flag, or workflow:**
+6. Bump the stmo-cli toolchain pin in Firefox, for every release. Run
+   `cargo xtask sync-firefox-toolchain <firefox-checkout>` after the publish,
+   because the checksum only exists once crates.io has the version. The script
+   files the Bugzilla bug itself (product `Firefox Build System`, component
+   `Toolchains`), rewrites the `stmo-cli` block in
+   `taskcluster/kinds/fetch/toolchains.yml` with the version from `Cargo.toml`
+   and the `sha256` and `size` from the crates.io versions API, and commits it
+   in the Firefox checkout with the new bug number. It needs `BUGZILLA_API_KEY`
+   in the environment; without it the command stops before changing anything.
+   It prints the `moz-phab submit` command and does not run it: submit by hand.
+   The pin is the binary Firefox ships, so this applies even when the release
+   has no user-facing change.
+7. Verify: `cargo binstall --dry-run stmo-cli`.
+8. **Only if this release changed a user-facing command, flag, or workflow:**
    sync the firefox skill — run `cargo xtask sync-firefox-skill
    <firefox-checkout> [bug-number]` (or invoke the `update-stmo-skill` skill)
    to update both `mozilla-firefox/firefox/.claude/skills/stmo/SKILL.md` and
