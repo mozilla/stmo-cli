@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.17.0] - 2026-12-04
 
 ### Features
 - `query-api-key <query-id>`: print a query's Redash API key to stdout (a credential, never written to disk)
