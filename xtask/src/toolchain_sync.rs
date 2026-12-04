@@ -15,10 +15,12 @@ const BLOCK_HEADER: &str = "stmo-cli:\n";
 const FIELDS: [&str; 4] = ["description", "url", "sha256", "size"];
 const BUGZILLA_PRODUCT: &str = "Firefox Build System";
 const BUGZILLA_COMPONENT: &str = "Toolchains";
+pub const TRY_QUERY: &str = "stmo-cli";
 
 pub struct ToolchainSync<'a> {
     pub repo_root: &'a Path,
     pub firefox_checkout: &'a Path,
+    pub mach: &'a Path,
     pub versions_url: &'a str,
     pub bugzilla_url: &'a str,
     pub api_key: Option<&'a str>,
@@ -33,6 +35,7 @@ pub struct Commit {
     pub bug_id: u64,
     pub sha: String,
     pub subject: String,
+    pub try_url: String,
     pub test_plan: String,
 }
 
@@ -84,11 +87,16 @@ pub async fn sync(config: &ToolchainSync<'_>) -> Result<Outcome> {
 
     let subject = format!("Bug {bug_id} - Update stmo-cli toolchain to {version}.");
     let sha = firefox::commit_paths(config.firefox_checkout, &[TOOLCHAINS_REL], &subject)?;
+    let try_url = firefox::push_to_try(config.firefox_checkout, config.mach, TRY_QUERY)
+        .with_context(|| {
+            format!("try push of {sha} failed; Bug {bug_id} is filed and {sha} is committed")
+        })?;
     Ok(Outcome::Committed(Commit {
         bug_id,
         sha,
         subject,
-        test_plan: test_plan(&version),
+        test_plan: test_plan(&version, &try_url),
+        try_url,
     }))
 }
 
@@ -221,8 +229,8 @@ async fn create_bug(
     Ok(created.id)
 }
 
-fn test_plan(version: &str) -> String {
+fn test_plan(version: &str, try_url: &str) -> String {
     format!(
-        "Bumped stmo-cli toolchain pin to {version}; url, sha256 and size come from the crates.io versions API."
+        "Bumped stmo-cli toolchain pin to {version}; url, sha256 and size come from the crates.io versions API. Try push for the stmo-cli toolchain tasks: {try_url}"
     )
 }

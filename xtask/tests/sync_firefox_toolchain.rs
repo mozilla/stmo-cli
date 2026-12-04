@@ -5,7 +5,8 @@ use serde_json::json;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::thread;
 use tempfile::TempDir;
 use wiremock::matchers::{body_partial_json, header, method, path};
@@ -14,6 +15,7 @@ use xtask::toolchain_sync::{self, Outcome, ToolchainSync};
 
 const API_KEY: &str = "test-key";
 const BUG_ID: u64 = 1_900_000_003;
+const MACH_TRY_URL: &str = "https://treeherder.mozilla.org/jobs?repo=try&revision=0123abcd";
 
 const CARGO_TOML: &str = "[package]\nname = \"stmo-cli\"\nversion = \"0.16.0\"\n";
 
@@ -86,10 +88,23 @@ treeherder-cli:
         size: 1
 ";
 
+fn write_mach(mach: &Path, args_log: &Path, head_log: &Path, exit_code: i32, output: &str) {
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" > '{}'\nenv -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git rev-parse HEAD > '{}'\nprintf '%s\\n' '{output}'\nexit {exit_code}\n",
+        args_log.display(),
+        head_log.display(),
+    );
+    fs::write(mach, script).unwrap();
+    fs::set_permissions(mach, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 struct Fixture {
     _root: TempDir,
     stmo_cli: PathBuf,
     firefox: PathBuf,
+    mach: PathBuf,
+    mach_args: PathBuf,
+    mach_head: PathBuf,
 }
 
 impl Fixture {
@@ -109,15 +124,39 @@ impl Fixture {
             "Initial",
         );
 
+        let mach = root.path().join("mach");
+        let mach_args = root.path().join("mach-args");
+        let mach_head = root.path().join("mach-head");
+        write_mach(
+            &mach,
+            &mach_args,
+            &mach_head,
+            0,
+            &format!("View push in Treeherder:\n {MACH_TRY_URL}"),
+        );
+
         Self {
             _root: root,
             stmo_cli,
             firefox,
+            mach,
+            mach_args,
+            mach_head,
         }
     }
 
     fn toolchains(&self) -> PathBuf {
         self.firefox.join(toolchain_sync::TOOLCHAINS_REL)
+    }
+
+    fn install_mach(&self, exit_code: i32, output: &str) {
+        write_mach(
+            &self.mach,
+            &self.mach_args,
+            &self.mach_head,
+            exit_code,
+            output,
+        );
     }
 
     async fn sync(&self, server: &MockServer, api_key: Option<&str>) -> anyhow::Result<Outcome> {
@@ -138,6 +177,7 @@ impl Fixture {
         let config = ToolchainSync {
             repo_root: &self.stmo_cli,
             firefox_checkout: &self.firefox,
+            mach: &self.mach,
             versions_url,
             bugzilla_url,
             api_key,
@@ -204,6 +244,16 @@ async fn files_bug_rewrites_block_and_commits_only_toolchains_file() {
     assert_eq!(
         commit.subject,
         "Bug 1900000003 - Update stmo-cli toolchain to 0.16.0."
+    );
+    assert_eq!(commit.try_url, MACH_TRY_URL);
+    assert!(commit.test_plan.contains(MACH_TRY_URL));
+    assert_eq!(
+        fs::read_to_string(&fixture.mach_args).unwrap().trim(),
+        "--no-interactive try fuzzy -e -q stmo-cli"
+    );
+    assert_eq!(
+        fs::read_to_string(&fixture.mach_head).unwrap().trim(),
+        git(&fixture.firefox, &["rev-parse", "HEAD"])
     );
     assert_eq!(
         fs::read_to_string(fixture.toolchains()).unwrap(),
@@ -364,4 +414,46 @@ async fn reports_truncated_versions_response_as_error() {
         fs::read_to_string(fixture.toolchains()).unwrap(),
         OLD_TOOLCHAINS
     );
+}
+
+#[tokio::test]
+async fn fails_after_commit_when_try_push_prints_no_treeherder_url() {
+    let fixture = Fixture::new();
+    let server = MockServer::start().await;
+    mount_versions(&server, VERSIONS_JSON).await;
+    bug_creation_mock(bug_created_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+    fixture.install_mach(0, "try push accepted");
+
+    let error = fixture
+        .sync(&server, Some(API_KEY))
+        .await
+        .err()
+        .expect("try push without a URL must fail");
+
+    assert!(error.to_string().contains("try push"));
+    assert_eq!(git(&fixture.firefox, &["rev-list", "--count", "HEAD"]), "2");
+}
+
+#[tokio::test]
+async fn fails_after_commit_when_try_push_exits_non_zero() {
+    let fixture = Fixture::new();
+    let server = MockServer::start().await;
+    mount_versions(&server, VERSIONS_JSON).await;
+    bug_creation_mock(bug_created_response())
+        .expect(1)
+        .mount(&server)
+        .await;
+    fixture.install_mach(1, MACH_TRY_URL);
+
+    let error = fixture
+        .sync(&server, Some(API_KEY))
+        .await
+        .err()
+        .expect("failed try push must fail");
+
+    assert!(error.to_string().contains("try push"));
+    assert_eq!(git(&fixture.firefox, &["rev-list", "--count", "HEAD"]), "2");
 }
