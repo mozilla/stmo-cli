@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 const TREEHERDER_JOBS_PREFIX: &str = "https://treeherder.mozilla.org/jobs?";
+const REVIEWER: &str = "#ai4dev-reviewers";
 
 pub fn ensure_checkout(checkout: &Path) -> Result<()> {
     if !checkout.join(".git").exists() {
@@ -63,6 +64,8 @@ pub fn submit_revision(checkout: &Path, moz_phab: &Path, sha: &str, test_plan: &
             "submit",
             "--no-wip",
             "--yes",
+            "--reviewer",
+            REVIEWER,
             "--single",
             sha,
             "--test-plan",

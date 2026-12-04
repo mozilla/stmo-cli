@@ -370,7 +370,7 @@ async fn files_bug_rewrites_block_submits_when_green_and_commits_only_toolchains
     assert_eq!(
         read_lines(&fixture.moz_phab_args),
         [format!(
-            "submit --no-wip --yes --single {} --test-plan {}",
+            "submit --no-wip --yes --reviewer #ai4dev-reviewers --single {} --test-plan {}",
             commit.sha, commit.test_plan
         )]
     );
