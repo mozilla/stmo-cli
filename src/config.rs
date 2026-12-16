@@ -21,9 +21,33 @@ fn pick(env_key: Option<String>, keychain_key: Option<String>) -> Option<String>
         .map(|k| k.trim().to_string())
 }
 
+pub enum KeySource {
+    Env(String),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Keychain(String),
+    Missing,
+}
+
+impl KeySource {
+    #[must_use]
+    pub fn into_key(self) -> Option<String> {
+        match self {
+            Self::Env(key) | Self::Keychain(key) => Some(key),
+            Self::Missing => None,
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(not(target_os = "macos"), allow(clippy::unnecessary_wraps))]
+pub fn key_source() -> anyhow::Result<KeySource> {
+    Ok(pick(std::env::var("REDASH_API_KEY").ok(), None).map_or(KeySource::Missing, KeySource::Env))
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn resolve_api_key() -> anyhow::Result<String> {
-    pick(std::env::var("REDASH_API_KEY").ok(), None)
+    key_source()?
+        .into_key()
         .ok_or_else(|| anyhow::anyhow!("REDASH_API_KEY environment variable not set"))
 }
 
@@ -37,7 +61,7 @@ pub fn login() -> anyhow::Result<()> {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::pick;
+    use super::{KeySource, pick};
     use anyhow::{Context, Result, bail};
     use std::io::IsTerminal;
     use std::process::Command;
@@ -66,12 +90,16 @@ mod macos {
         args
     }
 
-    pub fn resolve_api_key() -> Result<String> {
-        if let Some(k) = pick(std::env::var("REDASH_API_KEY").ok(), None) {
-            return Ok(k);
+    pub fn key_source() -> Result<KeySource> {
+        if let Some(key) = pick(std::env::var("REDASH_API_KEY").ok(), None) {
+            return Ok(KeySource::Env(key));
         }
-        if let Some(k) = pick(None, read_from_keychain()?) {
-            return Ok(k);
+        Ok(read_from_keychain()?.map_or(KeySource::Missing, KeySource::Keychain))
+    }
+
+    pub fn resolve_api_key() -> Result<String> {
+        if let Some(key) = key_source()?.into_key() {
+            return Ok(key);
         }
         if std::io::stderr().is_terminal() {
             store_in_keychain()?;
@@ -226,7 +254,7 @@ mod macos {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::{login, resolve_api_key};
+pub use macos::{key_source, login, resolve_api_key};
 
 #[cfg(test)]
 mod tests {
