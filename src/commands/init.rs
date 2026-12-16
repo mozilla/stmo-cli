@@ -504,7 +504,7 @@ fn print_next_steps(target_dir: &Path, choices: &InitChoices, summary: &Summary)
     if target_dir != Path::new(".") {
         println!("  0. cd {}", target_dir.display());
     }
-    println!("  1. Set REDASH_API_KEY environment variable");
+    println!("  1. Store your key: `stmo-cli login` (macOS), or set REDASH_API_KEY");
     println!("  2. Run 'stmo-cli discover' to see available queries");
     println!("  3. Run 'stmo-cli fetch <id>' to download queries");
     println!("  4. Run 'stmo-cli deploy' to push changes back to Redash");
