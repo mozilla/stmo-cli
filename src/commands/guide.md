@@ -4,6 +4,10 @@
 Optional for Claude Code users: install the [mozdata Claude plugin](https://github.com/akkomar/mozdata-claude-plugin?tab=readme-ov-file#installation) for Mozilla telemetry expertise and discovery.
 If stmo-cli reports a newer version, tell the user and recommend running `stmo-cli update` before deploying.
 
+## Check the login first
+
+Run `stmo-cli status` once per session, before the first command. It checks the stored key with one live request, never prompts, and never prints the key. If it fails, show its message to the user and follow what it says. Do not check environment variables yourself, and never ask the user to paste the key into the chat. On macOS, the user stores a key by running `stmo-cli login` in their own terminal. Elsewhere, the user gets a key from `https://sql.telemetry.mozilla.org/users/me` (API Key section) and exports it as `REDASH_API_KEY`.
+
 ## Data Exploration
 
 **IMPORTANT**: Clean up after exploration. Archive any query you fetch.
