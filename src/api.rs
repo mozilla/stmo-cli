@@ -6,9 +6,17 @@ use crate::models::{
     QuerySnippet,
 };
 use anyhow::{Context, Result};
-use reqwest::{Client, header};
+use reqwest::{Client, StatusCode, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::time::Duration;
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub struct QueriesProbe {
+    pub status: StatusCode,
+    pub body: String,
+}
 
 // `reqwest::Client` is internally `Arc`-ed, so cloning is cheap — this lets
 // `deploy` fan a bounded number of concurrent per-query GETs out across tasks.
@@ -89,6 +97,23 @@ impl RedashClient {
             self.base_url
         );
         self.get_json(&url, "my queries").await
+    }
+
+    pub async fn probe_queries(&self) -> Result<QueriesProbe> {
+        let url = format!("{}/api/queries?page=1&page_size=1", self.base_url);
+        let response = self
+            .client
+            .get(&url)
+            .timeout(PROBE_TIMEOUT)
+            .send()
+            .await
+            .context("Failed to request the queries list")?;
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .context("Failed to read the queries list response")?;
+        Ok(QueriesProbe { status, body })
     }
 
     pub async fn get_query(&self, query_id: u64) -> Result<Query> {

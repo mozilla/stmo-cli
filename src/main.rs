@@ -207,6 +207,12 @@ enum Commands {
 
     #[command(about = "Print agent instructions and a command reference for this CLI version")]
     Guide,
+
+    #[command(
+        about = "Check that the stored Redash API key is found and accepted by the server",
+        long_about = "Check that the stored Redash API key is found and accepted by the server, with one live request. Never prompts and never prints the key.\n\nExit codes: 0 logged in; 3 no key found; 4 key rejected by the server; 5 server unreachable or unexpected response; 1 Keychain unreadable, for example locked."
+    )]
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -289,7 +295,11 @@ async fn run_command(client: RedashClient, command: Commands) -> Result<()> {
         Commands::QueryApiKey { query_id } => {
             commands::query_api_key::show_query_api_key(&client, query_id).await?;
         }
-        Commands::Init { .. } | Commands::Update | Commands::Login | Commands::Guide => {
+        Commands::Init { .. }
+        | Commands::Update
+        | Commands::Login
+        | Commands::Guide
+        | Commands::Status => {
             unreachable!()
         }
         Commands::Fetch { query_ids, all } => {
@@ -437,6 +447,7 @@ API key: https://sql.telemetry.mozilla.org/users/me → API Key section
 discover [--search TEXT] [--limit N] | fetch [IDs] [--all] | deploy [IDs] [--all] | execute ID [--format table|json] [--param k=v]... [--interactive] [--limit N] [--timeout SECS]
 execute --data-source ID [--file PATH|-] [--param k=v]...: ad-hoc SQL from a file or stdin ('-' or omit --file = read stdin), no tracked query created (no schema, so no d_* dates or multi-value expansion — inline values in the SQL)
 data-sources [ID] [--schema] [--refresh] [--format table|json] | archive IDs | archive --cleanup | unarchive IDs | init [PATH] | update | login | guide (agent instructions for this version)
+status: one live check of the stored key; never prompts, never prints the key. Exit codes: see `stmo-cli status --help`. Run it once per session instead of asking the user for REDASH_API_KEY.
 query-api-key ID: prints that query's own Redash API key to stdout, one line. It is not your REDASH_API_KEY and only grants access to that one query; never write it to queries/ or any other file
 dashboards discover|fetch SLUGS|deploy SLUGS [--all]|archive SLUGS|unarchive SLUGS
 snippets list|fetch [IDs] [--all]|deploy [IDs] [--all]|delete IDs
@@ -459,6 +470,10 @@ JSON export: stmo-cli execute ID --format json 2>/dev/null > data.json
 
 fn print_llm_help() {
     print!("{LLM_HELP}");
+}
+
+fn base_url() -> String {
+    std::env::var("REDASH_URL").unwrap_or_else(|_| "https://sql.telemetry.mozilla.org".to_string())
 }
 
 #[tokio::main]
@@ -511,10 +526,14 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    if let Commands::Status = cli.command {
+        let exit_code = commands::status::check_login(&base_url()).await?;
+        version_checker.print_warning();
+        std::process::exit(exit_code);
+    }
+
     let api_key = config::resolve_api_key()?;
-    let base_url = std::env::var("REDASH_URL")
-        .unwrap_or_else(|_| "https://sql.telemetry.mozilla.org".to_string());
-    let client = RedashClient::new(base_url, &api_key)?;
+    let client = RedashClient::new(base_url(), &api_key)?;
 
     run_command(client, cli.command).await?;
     version_checker.print_warning();

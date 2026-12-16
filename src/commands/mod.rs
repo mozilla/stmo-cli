@@ -11,6 +11,7 @@ pub mod init;
 pub mod query_api_key;
 pub mod schedule;
 pub mod snippets;
+pub mod status;
 pub mod update;
 
 use anyhow::{Context, Result, bail};
