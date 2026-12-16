@@ -108,8 +108,8 @@ mod macos {
             }
         }
         bail!(
-            "REDASH_API_KEY is not set and no '{KEYCHAIN_SERVICE}' key is stored in the \
-             macOS Keychain.\nRun `stmo-cli login` in your own terminal once to store it."
+            "No Redash API key: REDASH_API_KEY is unset and no '{KEYCHAIN_SERVICE}' Keychain \
+             item exists. Run `stmo-cli login` in your own terminal once."
         )
     }
 
