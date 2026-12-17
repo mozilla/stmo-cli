@@ -16,69 +16,11 @@ hermetic e2e in `tests/keychain.rs`, otherwise an advanced-only override.
 
 ## Key Constraints
 
-- All clippy::pedantic warnings = errors (pre-commit enforced)
-- `cargo fmt` must pass (enforced pre-commit and in CI)
 - No docstrings (user preference)
 - Borrowed strings preferred (`&str` vs `String`)
 - Break complex logic into well-named functions
 - Error handling via `anyhow`
 - No redundant comments (clear naming instead)
-
-## Project Structure
-
-```
-src/
-├── main.rs              # CLI entry point with clap
-├── lib.rs               # Library exports for testing
-├── api.rs               # Redash API client
-├── models.rs            # Data structures
-└── commands/
-    ├── mod.rs           # OutputFormat enum
-    ├── discover.rs      # List own queries or full-text search queries + dashboards
-    ├── init.rs          # Interactive scaffold wizard (git/commit/linters/pre-commit/AGENTS.md all opt-in)
-    ├── fetch.rs         # Download queries, slugify()
-    ├── deploy.rs        # Upload changes
-    ├── execute.rs       # Execute queries
-    ├── dynamic_dates.rs # Resolve d_* date/range tokens client-side (port of Redash frontend)
-    ├── guide.rs         # `guide`: prints agent instructions plus a command reference generated from clap
-    ├── guide.md         # Hand-written workflow prose printed by `guide`
-    ├── datasources.rs   # List/explore data sources
-    ├── archive.rs       # Archive/unarchive queries
-    ├── schedule.rs      # Set/clear query refresh schedules (local YAML only; deploy to push)
-    ├── query_api_key.rs # Print one query's Redash API key to stdout (never saved)
-    ├── dashboards.rs    # Dashboard management
-    └── snippets.rs      # Query snippet management (no archive concept — delete is direct)
-```
-
-## Data Models
-
-**Query**: Full Redash query (id, name, sql, data_source_id, options.parameters, visualizations, schedule, user)
-**QueryMetadata**: YAML variant (excludes user, uses user_id; visualizations use VisualizationMetadata)
-**VisualizationMetadata**: Like Visualization but id is `Option<u64>` — null/absent means create new
-**CreateQuery**: For query id=0 workflow (new query creation)
-**DataSource**: id, name, ds_type, syntax, paused, view_only
-**JobStatus**: Pending=1, Started=2, Success=3, Failure=4, Cancelled=5
-**QuerySnippet**: Full Redash snippet (id, trigger, description, snippet, user, timestamps)
-**SnippetMetadata**: YAML variant (id, trigger, description only — no user/timestamps)
-**CreateQuerySnippet**: For snippet id=0 workflow (new snippet creation)
-
-## API Client (api.rs)
-
-**Query**: list_my_queries, get_query, get_query_api_key, fetch_all_queries, create_query, create_or_update_query
-**Search**: search_queries(q, limit), search_dashboards(q, limit); `query_url(id)` / `dashboard_url(slug)` build web UI links
-**Visualization**: create_visualization, update_visualization
-**Execution**: refresh_query, poll_job, get_query_result, execute_query_with_polling, refresh_adhoc_query, get_adhoc_query_result, execute_adhoc_with_polling
-**Data Source**: list_data_sources, get_data_source, get_data_source_schema
-**Archive**: archive_query, unarchive_query
-**Widget**: create_widget, update_widget, delete_widget
-**Query Snippet**: list_query_snippets, get_query_snippet, create_query_snippet, update_query_snippet, delete_query_snippet
-**HTTP**: get_json, post_json
-**Errors**: ensure_success
-
-## Testing
-
-**Run**: `cargo test` (wiremock for HTTP mocking)
-**Locations**: tests/api_integration.rs, src/models.rs, src/commands/*.rs
 
 ## Testing Guidelines
 
