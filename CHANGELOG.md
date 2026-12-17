@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.18.0] - 2026-12-17
 
 ### Features
 - `status`: check the stored Redash API key with one live request. Exit codes: 0 logged in, 3 no key found, 4 key rejected, 5 server unreachable or unexpected response. Never prompts and never prints the key
