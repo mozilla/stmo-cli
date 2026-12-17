@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+- `status`: check the stored Redash API key with one live request. Exit codes: 0 logged in, 3 no key found, 4 key rejected, 5 server unreachable or unexpected response. Never prompts and never prints the key
+- `guide`: tells agents to run `stmo-cli status` once per session, before the first command
+
+### Fixes
+- macOS: a locked or unreadable Keychain reports the `security` error instead of "no key stored"
+- macOS: the missing-key message points to `stmo-cli login`
+- `init` and `--help`: next steps mention `stmo-cli login` on macOS before `REDASH_API_KEY`
+
 ## [0.17.0] - 2026-12-04
 
 ### Features
