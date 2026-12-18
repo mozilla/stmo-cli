@@ -1,6 +1,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 
 fn deserialize_null_as_empty_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
@@ -246,6 +247,45 @@ pub struct User {
     pub email: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_image_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ObjectKind {
+    Query,
+    Dashboard,
+}
+
+impl ObjectKind {
+    #[must_use]
+    pub fn api_segment(self) -> &'static str {
+        match self {
+            Self::Query => "queries",
+            Self::Dashboard => "dashboards",
+        }
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Query => "query",
+            Self::Dashboard => "dashboard",
+        }
+    }
+}
+
+pub const MODIFY_ACCESS: &str = "modify";
+
+pub type ObjectAccess = BTreeMap<String, Vec<User>>;
+
+#[derive(Debug, Serialize)]
+pub struct AccessRequest {
+    pub user_id: u64,
+    pub access_type: &'static str,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UsersResponse {
+    pub results: Vec<User>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
