@@ -6,8 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use stmo_cli::models::ObjectKind;
 use tempfile::TempDir;
-use wiremock::matchers::{body_partial_json, method, path, path_regex};
+use wiremock::matchers::{body_json, body_partial_json, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 // Synthetic fixture IDs kept separate from live Redash IDs.
@@ -978,4 +979,60 @@ pub async fn mount_stateful_query(
         .await;
 
     vizs
+}
+
+fn object_acl_path(kind: ObjectKind, object_id: u64) -> String {
+    format!("/api/{}/{object_id}/acl", kind.api_segment())
+}
+
+pub fn mock_list_object_access(
+    kind: ObjectKind,
+    object_id: u64,
+    grants: &serde_json::Value,
+) -> Mock {
+    Mock::given(method("GET"))
+        .and(path(object_acl_path(kind, object_id)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(grants))
+}
+
+pub fn mock_grant_object_access(kind: ObjectKind, object_id: u64, user_id: u64) -> Mock {
+    Mock::given(method("POST"))
+        .and(path(object_acl_path(kind, object_id)))
+        .and(body_json(
+            serde_json::json!({"user_id": user_id, "access_type": "modify"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "object_id": object_id,
+            "object_type": kind.api_segment(),
+            "access_type": "modify",
+            "grantee": user_id,
+        })))
+}
+
+pub fn mock_grant_object_access_forbidden(kind: ObjectKind, object_id: u64) -> Mock {
+    Mock::given(method("POST"))
+        .and(path(object_acl_path(kind, object_id)))
+        .respond_with(ResponseTemplate::new(403))
+}
+
+pub fn mock_revoke_object_access(kind: ObjectKind, object_id: u64, user_id: u64) -> Mock {
+    Mock::given(method("DELETE"))
+        .and(path(object_acl_path(kind, object_id)))
+        .and(body_json(
+            serde_json::json!({"user_id": user_id, "access_type": "modify"}),
+        ))
+        .respond_with(ResponseTemplate::new(200))
+}
+
+pub fn mock_find_users_by_email(email: &str, users: &serde_json::Value) -> Mock {
+    let count = users.as_array().map_or(0, Vec::len);
+    Mock::given(method("GET"))
+        .and(path("/api/users"))
+        .and(query_param("q", email))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "count": count,
+            "page": 1,
+            "page_size": 100,
+            "results": users,
+        })))
 }

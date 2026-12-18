@@ -158,6 +158,15 @@ enum Commands {
     },
 
     #[command(
+        about = "Share edit access on queries and dashboards with another Redash user",
+        long_about = "Share edit access on queries and dashboards with another Redash user.\n\nOnly the owner or an admin can change access. Each ID is handled separately: a failed ID is reported and the rest still run, and the command exits non-zero if any ID failed.\n\nExamples:\n  stmo-cli access list dashboard <dashboard-id>\n  stmo-cli access grant query <query-id> [<query-id>...] --user <email>\n  stmo-cli access revoke dashboard <dashboard-id> --user <email>"
+    )]
+    Access {
+        #[command(subcommand)]
+        command: AccessCommands,
+    },
+
+    #[command(
         about = "Set or clear a query's refresh schedule (updates local YAML; run 'deploy' to push to Redash)",
         long_about = "Set or clear a query's refresh schedule.\n\nUpdates the schedule field in each query's local YAML file. The change is not pushed to Redash until you run 'stmo-cli deploy'.\n\nExamples:\n  stmo-cli schedule <query-id> [<query-id>...] --interval 86400 --time 07:15\n  stmo-cli schedule <query-id> --clear"
     )]
@@ -286,6 +295,37 @@ enum SnippetCommands {
     },
 }
 
+#[derive(Subcommand)]
+enum AccessCommands {
+    #[command(about = "List who has access to queries or dashboards")]
+    List {
+        #[arg(help = "Object type: query or dashboard")]
+        kind: models::ObjectKind,
+        #[arg(required = true, help = "IDs to list (e.g., <query-id> <query-id>)")]
+        ids: Vec<u64>,
+    },
+
+    #[command(about = "Grant edit access on queries or dashboards to a user")]
+    Grant {
+        #[arg(help = "Object type: query or dashboard")]
+        kind: models::ObjectKind,
+        #[arg(required = true, help = "IDs to share (e.g., <query-id> <query-id>)")]
+        ids: Vec<u64>,
+        #[arg(long, value_name = "EMAIL", help = "Exact email of the Redash user")]
+        user: String,
+    },
+
+    #[command(about = "Revoke edit access on queries or dashboards from a user")]
+    Revoke {
+        #[arg(help = "Object type: query or dashboard")]
+        kind: models::ObjectKind,
+        #[arg(required = true, help = "IDs to unshare (e.g., <query-id> <query-id>)")]
+        ids: Vec<u64>,
+        #[arg(long, value_name = "EMAIL", help = "Exact email of the Redash user")]
+        user: String,
+    },
+}
+
 #[allow(clippy::too_many_lines)]
 async fn run_command(client: RedashClient, command: Commands) -> Result<()> {
     match command {
@@ -394,6 +434,17 @@ async fn run_command(client: RedashClient, command: Commands) -> Result<()> {
                 clear,
             )?;
         }
+        Commands::Access { command } => match command {
+            AccessCommands::List { kind, ids } => {
+                commands::access::list(&client, kind, &ids).await?;
+            }
+            AccessCommands::Grant { kind, ids, user } => {
+                commands::access::grant(&client, kind, &ids, &user).await?;
+            }
+            AccessCommands::Revoke { kind, ids, user } => {
+                commands::access::revoke(&client, kind, &ids, &user).await?;
+            }
+        },
         Commands::Dashboards { command } => match command {
             DashboardCommands::Discover => commands::dashboards::discover(&client).await?,
             DashboardCommands::Fetch { slugs } => {
@@ -450,6 +501,7 @@ data-sources [ID] [--schema] [--refresh] [--format table|json] | archive IDs | a
 status: one live check of the stored key; never prompts, never prints the key. Exit codes: see `stmo-cli status --help`. Run it once per session instead of asking the user for REDASH_API_KEY.
 query-api-key ID: prints that query's own Redash API key to stdout, one line. It is not your REDASH_API_KEY and only grants access to that one query; never write it to queries/ or any other file
 dashboards discover|fetch SLUGS|deploy SLUGS [--all]|archive SLUGS|unarchive SLUGS
+access list KIND IDS | access grant KIND IDS --user EMAIL | access revoke KIND IDS --user EMAIL: KIND is query or dashboard; grant and revoke change only edit access; EMAIL must match a Redash user exactly; only the owner or an admin can change access
 snippets list|fetch [IDs] [--all]|deploy [IDs] [--all]|delete IDs
 
 schedule IDs --interval SECS [--time HH:MM] [--day-of-week N] | schedule IDs --clear (writes YAML; run deploy to push)

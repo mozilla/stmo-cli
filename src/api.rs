@@ -1,9 +1,10 @@
 #![allow(clippy::missing_errors_doc)]
 
 use crate::models::{
-    CreateDashboard, CreateQuery, CreateQuerySnippet, CreateWidget, Dashboard, DashboardSummary,
-    DashboardsResponse, DataSource, DataSourceSchema, QueriesResponse, Query, QueryApiKeyResponse,
-    QuerySnippet,
+    AccessRequest, CreateDashboard, CreateQuery, CreateQuerySnippet, CreateWidget, Dashboard,
+    DashboardSummary, DashboardsResponse, DataSource, DataSourceSchema, MODIFY_ACCESS,
+    ObjectAccess, ObjectKind, QueriesResponse, Query, QueryApiKeyResponse, QuerySnippet, User,
+    UsersResponse,
 };
 use anyhow::{Context, Result};
 use reqwest::{Client, StatusCode, header};
@@ -730,6 +731,92 @@ impl RedashClient {
 
         results.truncate(limit);
         Ok(results)
+    }
+
+    fn object_acl_url(&self, kind: ObjectKind, object_id: u64) -> String {
+        format!(
+            "{}/api/{}/{object_id}/acl",
+            self.base_url,
+            kind.api_segment()
+        )
+    }
+
+    pub async fn list_object_access(
+        &self,
+        kind: ObjectKind,
+        object_id: u64,
+    ) -> Result<ObjectAccess> {
+        let url = self.object_acl_url(kind, object_id);
+        self.get_json(&url, &format!("{} {object_id} access", kind.label()))
+            .await
+    }
+
+    pub async fn grant_object_access(
+        &self,
+        kind: ObjectKind,
+        object_id: u64,
+        user_id: u64,
+    ) -> Result<()> {
+        let url = self.object_acl_url(kind, object_id);
+        let request = AccessRequest {
+            user_id,
+            access_type: MODIFY_ACCESS,
+        };
+        let response = self
+            .client
+            .post(&url)
+            .json(&request)
+            .send()
+            .await
+            .with_context(|| format!("Failed to grant access on {} {object_id}", kind.label()))?;
+
+        ensure_success(response).await?;
+
+        Ok(())
+    }
+
+    pub async fn revoke_object_access(
+        &self,
+        kind: ObjectKind,
+        object_id: u64,
+        user_id: u64,
+    ) -> Result<()> {
+        let url = self.object_acl_url(kind, object_id);
+        let request = AccessRequest {
+            user_id,
+            access_type: MODIFY_ACCESS,
+        };
+        let response = self
+            .client
+            .delete(&url)
+            .json(&request)
+            .send()
+            .await
+            .with_context(|| format!("Failed to revoke access on {} {object_id}", kind.label()))?;
+
+        ensure_success(response).await?;
+
+        Ok(())
+    }
+
+    pub async fn find_user_by_email(&self, email: &str) -> Result<Option<User>> {
+        let url = format!("{}/api/users", self.base_url);
+        let params = [
+            ("page", "1".to_string()),
+            ("page_size", "100".to_string()),
+            ("q", email.to_string()),
+        ];
+        let response: UsersResponse = self
+            .get_with_retry(&url, &params)
+            .await?
+            .json()
+            .await
+            .context("Failed to parse users response")?;
+
+        Ok(response
+            .results
+            .into_iter()
+            .find(|user| user.email == email))
     }
 }
 
