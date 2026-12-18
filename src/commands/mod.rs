@@ -1,3 +1,4 @@
+pub mod access;
 pub mod archive;
 pub mod dashboards;
 pub mod datasources;

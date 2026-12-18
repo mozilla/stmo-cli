@@ -23,6 +23,8 @@ To restore: `stmo-cli unarchive <id>`, then `stmo-cli fetch <id>`.
 
 Scratch SQL that doesn't need to be a tracked query: skip fetch, execute, and archive. Pipe the SQL to `stmo-cli execute --data-source <id>`, which runs it directly and creates no query. Inline any values in the SQL, because ad-hoc runs take no parameters.
 
+To let a colleague edit a query or dashboard you own, run `stmo-cli access grant query <id> --user <email>` (or `dashboard`). `stmo-cli access revoke` removes that access, and `stmo-cli access list` shows who has it.
+
 ## File Format
 
 - `queries/{id}-{slug}.sql` holds the query text. `queries/{id}-{slug}.yaml` holds the metadata: name, data_source_id, parameters, visualizations.
