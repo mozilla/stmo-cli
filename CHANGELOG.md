@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+- `access list|grant|revoke`: list, grant, or revoke edit access on queries and dashboards for one user, matched by exact email. Only the owner or an admin can change access. Each ID is handled separately, failures are reported, and the command exits non-zero if any ID failed
+
 ## [0.18.0] - 2026-12-17
 
 ### Features
